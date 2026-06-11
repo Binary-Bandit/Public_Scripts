@@ -1,0 +1,145 @@
+############################################################################
+#                                                                          #
+#   Upload-ZscalerIPs-to-Named-and-Defender.ps1                            #
+#                                                                          #
+#   Created by: <YOUR NAME>                                                 #
+#   Version:    3.7.1-rc2                                                  #
+#   Released:   2026-06-04                                                 #
+#   Build:      20260604.658                                               #
+#                                                                          #
+############################################################################
+
+#Requires -Modules Microsoft.Graph.Authentication, Microsoft.Graph.Identity.SignIns
+
+<#
+.SYNOPSIS
+    Pulls Zscaler CENR ranges and uploads to Entra Named Locations + Defender Cloud Apps.
+.DESCRIPTION
+    1. Fetches IP ranges from config.zscaler.com (public, no auth)
+    2. Dedupes and saves a monthly snapshot to the audit folder
+    3. Creates or updates an Entra Named Location via Microsoft Graph
+    4. Creates or updates a Defender Cloud Apps IP range via the Data Enrichment API
+.NOTES
+    Run monthly. Re-running in the same month updates existing entries (no duplicates).
+    First run requires: Install-Module Microsoft.Graph.Authentication, Microsoft.Graph.Identity.SignIns -Scope CurrentUser
+#>
+
+# ── Configuration ────────────────────────────────────────────────────────────
+$zscalerCloud      = "zscalerthree.net"
+$auditBase         = "C:\Users\<USERNAME>\Documents\Zscaler Trusted Location Auditing"
+
+# Named Locations (Entra) — single entry, updated each month
+$namedLocName      = "Zscaler_Three"
+$namedLocTrusted   = $true
+
+# Defender Cloud Apps — monthly entries (Zscaler_Three_June, etc.)
+$defenderApiUrl    = "https://<tenant>.<region>.portal.cloudappsecurity.com/api/v1/subnet/"
+$defenderToken     = "<PASTE_YOUR_TOKEN>"    # Settings > Cloud Apps > API tokens
+$defenderCategory  = 4                       # 4 = VPN
+
+# ── Derived names ─────────────────────────────────────────────────────────────
+$year              = (Get-Date).Year
+$month             = (Get-Date).ToString("MMMM")
+$defenderRangeName = "Zscaler_Three_$month"
+$dir               = Join-Path $auditBase $year
+$file              = Join-Path $dir "Zscaler_Three_$month.txt"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STEP 1 — Pull Zscaler CENR ranges
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[1/4] Pulling ranges from $zscalerCloud..." -ForegroundColor Cyan
+$data = Invoke-RestMethod "https://config.zscaler.com/api/$zscalerCloud/cenr/json" -ErrorAction Stop
+
+$ranges = foreach ($continent in $data.$zscalerCloud.PSObject.Properties.Value) {
+    foreach ($city in $continent.PSObject.Properties.Value) { $city.range }
+}
+$ranges = $ranges | Sort-Object -Unique
+
+$v4 = $ranges | Where-Object { $_ -notmatch ':' }
+$v6 = $ranges | Where-Object { $_ -match ':' }
+Write-Host "      Unique: $($ranges.Count) | IPv4: $($v4.Count) | IPv6: $($v6.Count)" -ForegroundColor Green
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STEP 2 — Save monthly snapshot
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[2/4] Saving snapshot..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+$ranges | Set-Content -Path $file
+Write-Host "      $file" -ForegroundColor Green
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STEP 3 — Upload to Entra Named Locations (Graph API)
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[3/4] Named Locations..." -ForegroundColor Cyan
+
+if (-not (Get-MgContext)) {
+    Write-Host "      Authenticating — follow the device code prompt below:" -ForegroundColor Yellow
+    Connect-MgGraph -Scopes "Policy.ReadWrite.ConditionalAccess" -UseDeviceCode -NoWelcome
+}
+
+$ipRanges = foreach ($r in $ranges) {
+    if ($r -match ':') { @{ "@odata.type" = "#microsoft.graph.iPv6CidrRange"; cidrAddress = $r } }
+    else               { @{ "@odata.type" = "#microsoft.graph.iPv4CidrRange"; cidrAddress = $r } }
+}
+
+$graphBody = @{
+    "@odata.type" = "#microsoft.graph.ipNamedLocation"
+    displayName   = $namedLocName
+    isTrusted     = $namedLocTrusted
+    ipRanges      = @($ipRanges)
+}
+
+$existingLoc = Get-MgIdentityConditionalAccessNamedLocation -All |
+    Where-Object { $_.DisplayName -eq $namedLocName }
+
+if ($existingLoc) {
+    Update-MgIdentityConditionalAccessNamedLocation -NamedLocationId $existingLoc.Id -BodyParameter $graphBody -ErrorAction Stop
+    Write-Host "      Updated '$namedLocName' ($($ipRanges.Count) ranges)" -ForegroundColor Green
+} else {
+    $locResult = New-MgIdentityConditionalAccessNamedLocation -BodyParameter $graphBody -ErrorAction Stop
+    Write-Host "      Created '$namedLocName' — Id $($locResult.Id) ($($ipRanges.Count) ranges)" -ForegroundColor Green
+}
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STEP 4 — Upload to Defender Cloud Apps (Data Enrichment API)
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`n[4/4] Defender Cloud Apps..." -ForegroundColor Cyan
+
+if ($defenderToken -eq "<PASTE_YOUR_TOKEN>") {
+    Write-Host "      SKIPPED — replace <PASTE_YOUR_TOKEN> in the script with your API token." -ForegroundColor Red
+    Write-Host "      Generate one at: Settings > Cloud Apps > API tokens" -ForegroundColor Red
+} else {
+    $defHeaders = @{
+        "Authorization" = "Token $defenderToken"
+        "Content-Type"  = "application/json"
+    }
+
+    # Check if a range with this month's name already exists
+    $listBody = @{ filters = @{}; skip = 0; limit = 500 } | ConvertTo-Json
+    $existingRanges = Invoke-RestMethod -Uri $defenderApiUrl -Method Post -Headers $defHeaders -Body $listBody -ErrorAction Stop
+    $match = $existingRanges.data | Where-Object { $_.name -eq $defenderRangeName }
+
+    $defBody = @{
+        name     = $defenderRangeName
+        category = $defenderCategory
+        subnets  = @($ranges)
+        tags     = @("Zscaler")
+    } | ConvertTo-Json -Depth 3
+
+    if ($match) {
+        $updateUrl = "${defenderApiUrl}$($match._id)/update_rule/"
+        Invoke-RestMethod -Uri $updateUrl -Method Post -Headers $defHeaders -Body $defBody -ErrorAction Stop
+        Write-Host "      Updated '$defenderRangeName' ($($ranges.Count) ranges)" -ForegroundColor Green
+    } else {
+        $defResult = Invoke-RestMethod -Uri "${defenderApiUrl}create_rule/" -Method Post -Headers $defHeaders -Body $defBody -ErrorAction Stop
+        Write-Host "      Created '$defenderRangeName' — Id: $defResult ($($ranges.Count) ranges)" -ForegroundColor Green
+    }
+}
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+Write-Host "`nDone!`n" -ForegroundColor Cyan

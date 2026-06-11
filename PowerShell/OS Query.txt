@@ -1,0 +1,33 @@
+# List of computers from AD
+$computers = Get-ADComputer -Filter * | Select-Object -ExpandProperty Name
+
+# Output file
+$csvPath = "C:\Temp\OSInventory.csv"
+$results = @()
+
+foreach ($computer in $computers) {
+    try {
+        $osInfo = Invoke-Command -ComputerName $computer -ScriptBlock {
+            $os = Get-CimInstance Win32_OperatingSystem
+            $edition = (Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion").EditionID
+            [PSCustomObject]@{
+                ComputerName        = $env:COMPUTERNAME
+                IPAddress           = $ipJoined
+                OSName              = $os.Caption
+                OSVersion           = $os.Version
+                OSBuild             = $os.BuildNumber
+                Edition             = $edition
+                LastUserLogon       = $lastUser
+                LastUserLogonTime   = $lastUserLogonTime
+                Date                = $now
+            }
+        }
+        $results += $osInfo
+    } catch {
+        Write-Warning "Failed to query $computer"
+    }
+}
+
+# Export to CSV
+$results | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+Write-Host "OS inventory saved to $csvPath"

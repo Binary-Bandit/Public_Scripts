@@ -1,0 +1,21 @@
+$cloud = 'zscalerthree.net'
+$base  = 'C:\Users\<USERNAME>\Documents\Zscaler Trusted Location Auditing'
+$year  = (Get-Date).Year
+$month = (Get-Date).ToString('MMMM')
+$dir   = Join-Path $base $year
+$file  = Join-Path $dir "Zscaler_Three_$month.txt"
+
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+
+$data = Invoke-RestMethod "https://config.zscaler.com/api/$cloud/cenr/json"
+$ranges = foreach ($continent in $data.$cloud.PSObject.Properties.Value) {
+    foreach ($city in $continent.PSObject.Properties.Value) { $city.range }
+}
+$ranges = $ranges | Sort-Object -Unique
+
+$v4 = $ranges | Where-Object { $_ -notmatch ':' }
+$v6 = $ranges | Where-Object { $_ -match ':' }
+
+$ranges | Set-Content -Path $file
+"Wrote $($ranges.Count) ranges to $file"
+"IPv4: $($v4.Count) | IPv6: $($v6.Count)"

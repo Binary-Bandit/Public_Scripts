@@ -1,0 +1,24 @@
+CD C:\Users\<USERNAME>\Downloads
+openssl pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -nomac -inkey generated-private-key.txt -in
+openssl pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -inkey generated-private-key.txt -in
+Brandsight > Purchase > CSR > Certificate > Contact or Install > Folder Design > Cloud SharePoint > SSL Inventory
+
+##Extract Private Key from .PFX
+openssl pkcs12 -nocerts -nodes -out generated-private-key.txt -in filename.pfx
+
+##Export .PFX to .pem
+openssl pkcs12 -in file.pfx -out file.nokey.pem -nokeys
+openssl pkcs12 -in file.pfx -out file.withkey.pem
+openssl rsa -in file.withkey.pem -out file.key
+cat file.nokey.pem file.key > file.combo.pem
+
+########################################################
+                OPEN SSL REFERENCE COMMANDS
+########################################################
+openssl pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -nomac -inkey generated-private-key.txt -in XXXXXXXXXX.crt -out XXXXXXXX.pfx
+
+**"-certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -nomac" is used because we still have 2012 / 2016 servers that don't support AES256... so remove that portion if generating PFX for newer OSes
+
+export private key from PFX for renewal w/o rekey:
+	openssl pkcs12 -nocerts -nodes -out generated-private-key.txt -in filename.pfx
+**may throw warning, but okay to disregard (or has been so far)              

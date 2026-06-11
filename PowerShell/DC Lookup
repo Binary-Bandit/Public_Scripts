@@ -1,0 +1,17 @@
+# Import the Active Directory module
+Import-Module ActiveDirectory
+
+# Get the domain name
+$domainName = (Get-ADDomain).DNSRoot
+
+# Get the list of domain controllers
+$domainControllers = Get-ADDomainController -Filter *
+
+# Display the domain controllers
+foreach ($dc in $domainControllers) {
+    Write-Output "Domain Controller: $($dc.Name)"
+    Write-Output "Site: $($dc.Site)"
+    Write-Output "IPv4 Address: $($dc.IPv4Address)"
+    Write-Output "Operating System: $($dc.OperatingSystem)"
+    Write-Output "----------------------------------------"
+}

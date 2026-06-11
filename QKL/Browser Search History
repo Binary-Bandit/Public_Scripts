@@ -1,0 +1,39 @@
+CommonSecurityLog 
+ | where DeviceVendor contains "Zscaler" 
+ | where SourceUserName contains "user@example.com" 
+ | sort by TimeGenerated asc 
+ | extend a = parse_json(AdditionalExtensions) 
+ // print str="ThreadId:458745723, Machine:Node001, Text: The service is up, Level: Info" 
+ // | parse-kv str as (Text: string, ThreadId:long, Machine: string) with (pair_delimiter=',', kv_delimiter=':') 
+ // | project-away str 
+ // https://learn.microsoft.com/en-us/kusto/query/parse-kv-operator?view=microsoft-fabric 
+ | parse-kv AdditionalExtensions as (Context: string, deviceowner: string, devicehostname: string) with (pair_delimiter=';', kv_delimiter='=') 
+ //this also shows guest traffic, we could say where DeviceOwner != "NA" if we wanted to remove that 
+ // in a phishing triage, a landing URL is contextualized by the shortlink/referrer that led to it. So context = referrer url 
+ | where isnotempty(deviceowner) 
+ | extend MalwareName = DeviceCustomString4 
+ | extend ThreatName = DeviceCustomString5 
+ | extend Department = DeviceCustomString1 
+ | extend RefererURL = Context 
+ | extend HTTPStatusCode = EventOutcome 
+ | project 
+     TimeGenerated, 
+     Department, 
+     SourceUserName, 
+     devicehostname, 
+     RefererURL, 
+     RequestURL, 
+     DestinationHostName, 
+     DestinationIP, 
+     Activity, 
+     DeviceAction, 
+     HTTPStatusCode, 
+     ApplicationProtocol, 
+     RequestMethod, 
+     SourceTranslatedAddress, 
+     SourceMACAddress, 
+     SourceProcessName, 
+     SourceTranslatedPort, 
+     MalwareName, 
+     ThreatName, 
+     FileType 

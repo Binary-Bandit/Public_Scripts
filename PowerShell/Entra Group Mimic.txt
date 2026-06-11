@@ -1,0 +1,14 @@
+# Connect to Azure AD
+Connect-AzureAD
+
+# Define source and target users
+$sourceUser = Get-AzureADUser -ObjectId "source.user@example.com"
+$targetUser = Get-AzureADUser -ObjectId "target.user@example.com"
+
+# Get groups of the source user
+$groups = Get-AzureADUserMembership -ObjectId $sourceUser.ObjectId
+
+# Add target user to each group
+foreach ($group in $groups) {
+    Add-AzureADGroupMember -ObjectId $group.ObjectId -RefObjectId $targetUser.ObjectId
+}
